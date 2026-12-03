@@ -60,3 +60,38 @@ jobs:
 
             - name: Push Docker image
               run: docker push keilydaily/todo:latest
+  deploy:
+                needs: docker-build
+                runs-on: ubuntu-latest
+
+                steps:
+                  - name: Connect to Tailscale
+                    uses: tailscale/github-action@v4
+                    with:
+                      authkey: ${{ secrets.TAILSCALE_AUTHKEY }}
+                      ping: ${{ secrets.VM_HOST }}
+
+                  - name: Deploy to VM
+                    uses: appleboy/ssh-action@v1
+                    with:
+                      host: ${{ secrets.VM_HOST }}
+                      username: ${{ secrets.VM_USER }}
+                      key: ${{ secrets.VM_SSH_KEY }}
+                      port: 22
+                      script: |
+                        set -e
+                        docker pull keilydaily/todo:latest
+                        docker stop todo || true
+                        docker rm todo || true
+                        docker run -d --restart unless-stopped --name todo -p 127.0.0.1:8080:8080 keilydaily/todo:latest
+
+                        for i in $(seq 1 30); do
+                          if [ "$(docker inspect --format '{{.State.Health.Status}}' todo)" = "healthy" ]; then
+                            docker ps
+                            exit 0
+                          fi
+                          sleep 3
+                        done
+
+                        docker logs todo
+                        exit 1
